@@ -1,0 +1,292 @@
+
+<h2 class="sr-only">Simulador interactivo CSP de tráfico aéreo — asigna niveles de vuelo y tiempos de entrada a cada aeronave evitando conflictos de separación.</h2>
+<div id="sk" style="width:700px;height:540px;overflow:hidden;border-radius:8px;"></div>
+
+<script>
+// ═══ LAYOUT ═══════════════════════════════════════════
+const W=700, H=540;
+const PW=158, TH=46, FLL=46;
+const GX=PW+FLL, GY=TH+32;
+const CW=20, CH=48, GW=24*CW, GH=5*CH;
+const BTN_Y=GY+GH+24, STS_Y=BTN_Y+42;
+const CARD_H=56, MAX_AC=7;
+
+// ═══ PROBLEM ═══════════════════════════════════════════
+const FLS  =[370,350,330,310,290];
+const SLOTS=[...Array(24)].map((_,i)=>i*5);
+const PAL  =['#e74c3c','#3498db','#27ae60','#f39c12','#9b59b6','#16a085','#d35400'];
+
+// ═══ STATE ═════════════════════════════════════════════
+let planes=[
+  {id:0,spd:450,pref:0 },{id:1,spd:480,pref:25},
+  {id:2,spd:420,pref:45},{id:3,spd:500,pref:65},
+  {id:4,spd:460,pref:90}
+];
+let asn={}, sel=null, msg='', msgC=[155,158,170], pulse=0;
+
+// ═══ CSP LOGIC ═════════════════════════════════════════
+function conflict(f1,t1,f2,t2){
+  const df=Math.abs(f1-f2), dt=Math.abs(t1-t2);
+  return df===0?dt<10:df===20?dt<5:false;
+}
+function hasConflict(id){
+  if(!asn[id])return false;
+  const{fl,t}=asn[id];
+  return Object.keys(asn).some(j=>+j!==id&&conflict(fl,t,asn[j].fl,asn[j].t));
+}
+function conflictsWithPlaced(id,fl,t){
+  return Object.keys(asn).some(j=>+j!==id&&conflict(fl,t,asn[j].fl,asn[j].t));
+}
+function conflictPairs(){
+  const ids=Object.keys(asn).map(Number),P=[];
+  for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
+    const a=asn[ids[i]],b=asn[ids[j]];
+    if(conflict(a.fl,a.t,b.fl,b.t))P.push([ids[i],ids[j]]);
+  }
+  return P;
+}
+function btSolve(list,partial){
+  if(partial.length===list.length)return[...partial];
+  const ac=list[partial.length];
+  for(const fl of[290,310,330,350,370])for(const t of SLOTS){
+    let ok=true;
+    for(const p of partial)if(conflict(fl,t,p.fl,p.t)){ok=false;break;}
+    if(ok){
+      partial.push({id:ac.id,fl,t});
+      const r=btSolve(list,partial);
+      if(r)return r;
+      partial.pop();
+    }
+  }
+  return null;
+}
+function giveHint(){
+  const tgt=planes.find(a=>!asn[a.id]);
+  if(!tgt){setMsg('Todas ya asignadas.',[155,158,170]);return;}
+  for(const fl of[290,310,330,350,370])for(const t of SLOTS){
+    if(!conflictsWithPlaced(tgt.id,fl,t)){
+      asn[tgt.id]={fl,t};
+      setMsg('Pista: A'+tgt.id+' \u2192 FL'+fl+' @ t='+t+'min',[178,128,255]);return;
+    }
+  }
+  setMsg('Sin opcion valida para A'+tgt.id+' con la asignacion actual.',[255,128,128]);
+}
+function setMsg(t,c){msg=t;msgC=c;}
+function hexRGB(h){h=h.replace('#','');return[parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)];}
+
+// ═══ p5.js GLOBAL SKETCH ══════════════════════════════
+function setup(){createCanvas(W,H).parent('sk');textFont('monospace');}
+
+function draw(){
+  background(13,15,26);pulse=(pulse+0.05)%TWO_PI;
+  drawTop();drawPanel();drawGrid();drawBtns();drawStatus();
+}
+
+// ── Top bar ──────────────────────────────────────────
+function drawTop(){
+  fill(17,21,46);noStroke();rect(0,0,W,TH);
+  fill(200,218,255);textSize(14);textAlign(LEFT,CENTER);
+  text('  Trafico Aereo CSP \u2014 Ensayo Interactivo',8,TH/2);
+  fill(82,108,178);textSize(9.5);textAlign(RIGHT,CENTER);
+  text('\u2460 selecciona aeronave  \u2461 clic en celda  \u2462 clic en celda ocupada para quitar',W-8,TH/2);
+}
+
+// ── Left panel ───────────────────────────────────────
+function drawPanel(){
+  fill(15,17,34);noStroke();rect(0,TH,PW,H-TH);
+  stroke(38,48,90);strokeWeight(1);line(PW,TH,PW,H);
+  fill(82,120,198);noStroke();textSize(11);textAlign(LEFT,TOP);
+  text('AERONAVES',10,TH+10);
+  for(let i=0;i<planes.length;i++)drawCard(planes[i],i);
+  if(planes.length<MAX_AC){
+    const ay=TH+22+planes.length*CARD_H+4;
+    const hov=mouseX>8&&mouseX<PW-8&&mouseY>ay&&mouseY<ay+25;
+    fill(hov?[72,36,105]:[42,22,75]);noStroke();rect(8,ay,PW-16,25,5);
+    fill(185,142,255);textSize(10);textAlign(CENTER,CENTER);
+    text('+ Anadir aeronave',PW/2,ay+12);
+  }
+}
+function drawCard(ac,i){
+  const py=TH+22+i*CARD_H, isA=asn[ac.id]!==undefined;
+  const isSel=sel===ac.id, isBad=isA&&hasConflict(ac.id);
+  const[r,g,b]=hexRGB(PAL[ac.id%PAL.length]);
+  fill(0,0,0,38);noStroke();rect(10,py+2,PW-18,CARD_H-4,6);
+  fill(isSel?color(46,62,112):isBad?color(48,16,16):isA?color(15,38,22):color(19,23,46));
+  stroke(isSel?color(120,170,255):isBad?color(210,45,45):isA?color(46,142,74):color(38,46,86));
+  strokeWeight(isSel?2:1);rect(8,py,PW-16,CARD_H-3,6);
+  fill(r,g,b);noStroke();rect(14,py+6,6,CARD_H-15,3);
+  fill(255);textSize(13);textAlign(LEFT,TOP);text('A'+ac.id,27,py+5);
+  fill(158,165,196);textSize(9);text(ac.spd+'kt  pref:'+ac.pref+'min',27,py+23);
+  if(isA){
+    const a=asn[ac.id];
+    fill(isBad?[255,102,82]:[62,212,122]);textSize(9);
+    text(isBad?'! FL'+a.fl+' @'+a.t+'min':'OK FL'+a.fl+' @'+a.t+'min',27,py+38);
+  }else{fill(92,108,132);textSize(9);text('sin asignar',27,py+38);}
+}
+
+// ── Grid ─────────────────────────────────────────────
+function drawGrid(){
+  fill(18,20,38);stroke(38,48,88);strokeWeight(1);rect(PW,TH,W-PW,STS_Y-TH);
+  for(let fi=0;fi<5;fi++){
+    fill(108,142,206);noStroke();textSize(11);textAlign(RIGHT,CENTER);
+    text('FL'+FLS[fi],GX-4,GY+fi*CH+CH/2);
+  }
+  for(let ti=0;ti<24;ti+=4){
+    fill(108,142,206);noStroke();textSize(9);textAlign(CENTER,TOP);
+    text(''+SLOTS[ti],GX+ti*CW+2*CW,GY+GH+5);
+  }
+  fill(88,115,168);textSize(9);textAlign(CENTER,TOP);
+  text('Tiempo (min) \u2192',GX+GW/2,GY+GH+17);
+  push();translate(PW+14,GY+GH/2);rotate(-HALF_PI);
+  fill(88,115,168);noStroke();textSize(9);textAlign(CENTER,CENTER);
+  text('Nivel de vuelo \u2191',0,0);pop();
+  noStroke();
+  for(let fi=0;fi<5;fi++){fill(fi%2===0?[255,255,255,5]:[0,0,0,0]);rect(GX,GY+fi*CH,GW,CH);}
+  for(const id in asn){
+    const{fl,t}=asn[id];
+    for(let fi=0;fi<5;fi++)for(let ti=0;ti<24;ti++){
+      if(conflict(fl,t,FLS[fi],SLOTS[ti])&&!(FLS[fi]===fl&&SLOTS[ti]===t)){
+        fill(200,40,40,28);rect(GX+ti*CW,GY+fi*CH,CW,CH);
+      }
+    }
+  }
+  if(sel!==null&&!asn[sel]&&mouseX>GX&&mouseX<GX+GW&&mouseY>GY&&mouseY<GY+GH){
+    const ti=floor((mouseX-GX)/CW),fi=floor((mouseY-GY)/CH);
+    if(ti>=0&&ti<24&&fi>=0&&fi<5){
+      const fl=FLS[fi],t=SLOTS[ti],bad=conflictsWithPlaced(sel,fl,t);
+      const al=map(sin(pulse),-1,1,48,112);
+      fill(bad?color(255,62,62,al):color(62,158,255,al));noStroke();rect(GX+ti*CW,GY+fi*CH,CW,CH,2);
+      const tx=constrain(GX+ti*CW-16,GX,GX+GW-94),ty=constrain(GY+fi*CH-21,GY,GY+GH-22);
+      fill(13,16,38);stroke(bad?color(205,72,72):color(52,130,230));strokeWeight(1);rect(tx,ty,92,18,3);
+      fill(bad?[255,142,142]:[125,195,255]);noStroke();textSize(9);textAlign(LEFT,CENTER);
+      text(bad?'! FL'+fl+' @'+t+'m conflicto':'OK FL'+fl+' @'+t+'min',tx+4,ty+9);
+    }
+  }
+  stroke(38,50,90);strokeWeight(0.5);
+  for(let fi=0;fi<=5;fi++)line(GX,GY+fi*CH,GX+GW,GY+fi*CH);
+  for(let ti=0;ti<=24;ti++){
+    stroke(ti%4===0?color(56,75,125):color(30,38,68));line(GX+ti*CW,GY,GX+ti*CW,GY+GH);
+  }
+  stroke(60,80,138);strokeWeight(1.5);noFill();rect(GX,GY,GW,GH);
+  for(const ac of planes){
+    const ti=ac.pref/5;if(ti<0||ti>=24)continue;
+    const[r,g,b]=hexRGB(PAL[ac.id%PAL.length]);
+    drawingContext.setLineDash([3,4]);
+    stroke(r,g,b,72);strokeWeight(1.5);line(GX+ti*CW,GY,GX+ti*CW,GY+GH);
+    drawingContext.setLineDash([]);
+    fill(r,g,b,152);noStroke();
+    triangle(GX+ti*CW,GY,GX+ti*CW-3,GY-5,GX+ti*CW+3,GY-5);
+  }
+  for(const id in asn){
+    const uid=+id,ac=planes.find(a=>a.id===uid);if(!ac)continue;
+    const{fl,t}=asn[uid];
+    const fi=FLS.indexOf(fl),ti=SLOTS.indexOf(t);if(fi<0||ti<0)continue;
+    const x=GX+ti*CW+1,y=GY+fi*CH+1,w=CW-2,h=CH-2,bad=hasConflict(uid);
+    const[r,g,b]=hexRGB(PAL[uid%PAL.length]);
+    if(bad){fill(255,36,36,11);noStroke();rect(x-4,y-4,w+8,h+8,5);}
+    fill(r,g,b,198);stroke(bad?[210,46,46]:[255,255,255,42]);strokeWeight(bad?2:1);rect(x,y,w,h,3);
+    fill(255);noStroke();textSize(11);textAlign(CENTER,CENTER);text('A'+uid,x+w/2,y+h/2-5);
+    fill(255,255,255,172);textSize(8);text('FL'+fl+'\xb7'+t,x+w/2,y+h/2+8);
+    if(bad){fill(255,72,72);textSize(10);textAlign(LEFT,TOP);text('!',x+2,y+1);}
+  }
+}
+
+// ── Buttons ──────────────────────────────────────────
+const BTNS=[
+  {id:'verify',lbl:'VERIFICAR',    bx:0,  bw:108,c:[20,64,110],h:[32,100,165]},
+  {id:'auto',  lbl:'AUTO-RESOLVER',bx:116,bw:133,c:[14,70,44], h:[26,116,62]},
+  {id:'clear', lbl:'LIMPIAR',      bx:257,bw:88, c:[100,28,22],h:[148,46,36]},
+  {id:'hint',  lbl:'DAR PISTA',    bx:353,bw:100,c:[64,26,82], h:[110,46,138]},
+];
+function drawBtns(){
+  for(const b of BTNS){
+    const bx=GX+b.bx,hov=mouseX>bx&&mouseX<bx+b.bw&&mouseY>BTN_Y&&mouseY<BTN_Y+30;
+    fill(...(hov?b.h:b.c));noStroke();rect(bx,BTN_Y,b.bw,30,5);
+    fill(255);textSize(11);textAlign(CENTER,CENTER);text(b.lbl,bx+b.bw/2,BTN_Y+15);
+  }
+}
+
+// ── Status ────────────────────────────────────────────
+function drawStatus(){
+  fill(12,14,26);noStroke();rect(PW,STS_Y,W-PW,H-STS_Y);
+  const sx=GX-FLL,n=Object.keys(asn).length,pairs=conflictPairs();
+  fill(80,110,186);noStroke();textSize(10);textAlign(LEFT,TOP);
+  text('Asignadas: '+n+'/'+planes.length,sx+5,STS_Y+7);
+  fill(24,28,58);rect(sx+5,STS_Y+21,115,8,3);
+  fill(pairs.length?[168,36,36]:n===planes.length?[36,158,78]:[36,105,170]);
+  rect(sx+5,STS_Y+21,115*(n/planes.length),8,3);
+  if(pairs.length){
+    fill(255,102,102);textSize(10);
+    text('Conflictos: '+pairs.map(p=>'A'+p[0]+'<->A'+p[1]).join(', '),sx+132,STS_Y+7);
+  }else if(n===planes.length){
+    fill(72,228,132);textSize(10);text('Solucion valida \u2014 sin conflictos de separacion',sx+132,STS_Y+7);
+  }else{fill(125,138,168);textSize(10);text('Sin conflictos detectados',sx+132,STS_Y+7);}
+  if(msg){fill(...msgC);textSize(10);text(msg,sx+5,STS_Y+36);}
+  fill(192,40,40,82);noStroke();rect(sx+5,STS_Y+52,11,9,2);
+  fill(132,145,175);textSize(9);text('zona de exclusion',sx+21,STS_Y+54);
+  stroke(188,188,188,62);strokeWeight(1.5);
+  drawingContext.setLineDash([3,4]);line(sx+128,STS_Y+56,sx+152,STS_Y+56);drawingContext.setLineDash([]);
+  noStroke();fill(132,145,175);textSize(9);text('tiempo preferido de despegue',sx+157,STS_Y+54);
+  fill(82,110,186);textSize(9);textAlign(RIGHT,BOTTOM);
+  text('Teclas: 0-4 seleccionar  |  Supr desasignar  |  Esc deseleccionar',W-10,H-6);
+}
+
+// ═══ MOUSE & KEYBOARD ═════════════════════════════════
+function mousePressed(){
+  msg='';
+  for(let i=0;i<planes.length;i++){
+    const py=TH+22+i*CARD_H;
+    if(mouseX>8&&mouseX<PW-8&&mouseY>py&&mouseY<py+CARD_H-3){sel=(sel===planes[i].id)?null:planes[i].id;return;}
+  }
+  if(planes.length<MAX_AC){
+    const ay=TH+22+planes.length*CARD_H+4;
+    if(mouseX>8&&mouseX<PW-8&&mouseY>ay&&mouseY<ay+25){
+      const id=planes.length;planes.push({id,spd:438+id*11,pref:id*14});
+      setMsg('A'+id+' anadida al problema.',[152,182,255]);return;
+    }
+  }
+  if(mouseX>GX&&mouseX<GX+GW&&mouseY>GY&&mouseY<GY+GH){
+    const ti=floor((mouseX-GX)/CW),fi=floor((mouseY-GY)/CH),fl=FLS[fi],t=SLOTS[ti];
+    for(const id in asn){
+      if(asn[id].fl===fl&&asn[id].t===t){
+        const uid=+id;delete asn[uid];if(sel===null)sel=uid;
+        setMsg('A'+uid+' removida de FL'+fl+' @ t='+t+'min.',[255,160,86]);return;
+      }
+    }
+    if(sel!==null){
+      asn[sel]={fl,t};
+      const bad=conflictsWithPlaced(sel,fl,t);
+      setMsg('A'+sel+' \u2192 FL'+fl+' @ t='+t+'min'+(bad?' (conflicto!)':''),bad?[255,122,122]:[112,232,155]);
+      const prev=sel;sel=null;
+      const nxt=planes.find(a=>!asn[a.id]&&a.id!==prev);
+      if(nxt)sel=nxt.id;
+    }
+    return;
+  }
+  if(mouseY>BTN_Y&&mouseY<BTN_Y+30){
+    for(const b of BTNS){const bx=GX+b.bx;if(mouseX>bx&&mouseX<bx+b.bw){handleBtn(b.id);return;}}
+  }
+}
+function handleBtn(id){
+  if(id==='verify'){
+    const n=Object.keys(asn).length,p=conflictPairs();
+    if(n<planes.length)setMsg('Incompleta: faltan '+(planes.length-n)+' aeronave(s).',[255,160,66]);
+    else if(p.length)setMsg('INVALIDA: '+p.length+' par(es) en conflicto.',[255,86,86]);
+    else setMsg('VALIDA! Todas asignadas sin conflictos.',[76,245,145]);
+  }
+  if(id==='auto'){
+    const sol=btSolve(planes,[]);
+    if(sol){asn={};for(const a of sol)asn[a.id]={fl:a.fl,t:a.t};sel=null;
+      setMsg('Auto-resuelto con backtracking. Puedes modificarlo.',[125,212,180]);}
+    else setMsg('Sin solucion factible.',[255,96,96]);
+  }
+  if(id==='clear'){asn={};sel=null;setMsg('Asignaciones borradas. Intenta de nuevo!',[150,152,160]);}
+  if(id==='hint')giveHint();
+}
+function keyPressed(){
+  if(key>='0'&&key<='6'){const id=parseInt(key);if(planes.find(a=>a.id===id))sel=id;}
+  if(keyCode===BACKSPACE||keyCode===DELETE){if(sel!==null&&asn[sel]){delete asn[sel];setMsg('A'+sel+' desasignada.',[255,158,86]);}}
+  if(keyCode===ESCAPE)sel=null;
+}
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
